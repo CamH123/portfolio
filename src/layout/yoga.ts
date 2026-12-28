@@ -120,11 +120,11 @@ function extract(node: Node, yoga: YogaNode, originX: number, originY: number): 
   return result
 }
 
-export function computeLayout(root: Node): LayoutBox {
+export function computeLayout(root: Node, width = PAGE_WIDTH, height = PAGE_HEIGHT): LayoutBox {
   const yoga = build(root)
-  yoga.setWidth(PAGE_WIDTH)
-  yoga.setHeight(PAGE_HEIGHT)
-  yoga.calculateLayout(PAGE_WIDTH, PAGE_HEIGHT)
+  yoga.setWidth(width)
+  yoga.setHeight(height)
+  yoga.calculateLayout(width, height)
   const result = extract(root, yoga, 0, 0)
   yoga.freeRecursive()
   return result

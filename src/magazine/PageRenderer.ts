@@ -26,15 +26,19 @@ function collectVideos(box: LayoutBox, sources = new Set<string>()): Set<string>
 }
 
 export function createPage(def: PageDef, pixelHeight: number): Page {
-  const root: Node = buildPage(def)
-  const layout = computeLayout(root)
+  return createSurface(buildPage(def), PAGE_HEIGHT, pixelHeight)
+}
+
+// any node tree drawn to a texture; width is always PAGE_WIDTH units (1 unit = 1cqw), height is in the same units
+export function createSurface(root: Node, height: number, pixelHeight: number): Page {
+  const layout = computeLayout(root, PAGE_WIDTH, height)
   const links = collectLinks(layout)
 
   const canvas = document.createElement("canvas")
   canvas.height = Math.round(pixelHeight)
-  canvas.width = Math.round((pixelHeight * PAGE_WIDTH) / PAGE_HEIGHT)
+  canvas.width = Math.round((pixelHeight * PAGE_WIDTH) / height)
   const ctx = canvas.getContext("2d")!
-  const scale = canvas.height / PAGE_HEIGHT
+  const scale = canvas.height / height
 
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
@@ -76,7 +80,7 @@ export function createPage(def: PageDef, pixelHeight: number): Page {
     texture,
     hitTest(u, v) {
       const x = u * PAGE_WIDTH
-      const y = (1 - v) * PAGE_HEIGHT
+      const y = (1 - v) * height
       const hit = links.filter((r) => x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height).pop()
       return hit?.href ?? null
     },

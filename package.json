@@ -3,32 +3,18 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "eslint",
-    "dev:3d": "vite",
-    "build:3d": "tsc -p tsconfig.vite.json --noEmit && vite build",
-    "typecheck:3d": "tsc -p tsconfig.vite.json --noEmit"
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "next": "16.2.11",
-    "react": "19.2.4",
-    "react-dom": "19.2.4",
-    "react-pageflip": "^2.0.3",
     "three": "^0.187.0",
     "troika-three-text": "^0.54.0",
     "yoga-layout": "^3.2.1"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4",
-    "@types/node": "^20",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
     "@types/three": "^0.187.0",
-    "eslint": "^9",
-    "eslint-config-next": "16.2.9",
-    "tailwindcss": "^4",
     "typescript": "^5",
     "vite": "^8.4.4"
   }

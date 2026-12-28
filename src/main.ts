@@ -9,6 +9,8 @@ import { Book } from "./magazine/Book";
 import { PageManager } from "./magazine/PageManager";
 import { Header3D } from "./ui/Header3D";
 import { A11yNav } from "./ui/A11yNav";
+import { StickyNote3D } from "./ui/StickyNote3D";
+import { BusinessCard3D } from "./ui/BusinessCard3D";
 
 const canvas = document.querySelector<HTMLCanvasElement>("canvas#scene");
 if (!canvas) throw new Error("Missing canvas#scene");
@@ -30,5 +32,7 @@ rig.onLayout((layout) => {
 });
 
 new PageManager(stage, book, rig);
+new StickyNote3D(stage, rig, animator);
+new BusinessCard3D(stage, pointer, rig, animator);
 
 stage.start();

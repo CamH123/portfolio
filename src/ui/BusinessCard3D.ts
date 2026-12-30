@@ -3,12 +3,13 @@ import type { Pointer } from "../core/Pointer";
 import type { Stage } from "../core/Stage";
 import { ease, type Animator } from "../core/Tween";
 import { loadFonts } from "../layout/fonts";
+import { box } from "../layout/nodes";
 import { createSurface, type Page } from "../magazine/PageRenderer";
 import type { CameraRig } from "../scene/CameraRig";
 import { colors } from "../theme";
 import { BusinessCardA11y } from "./BusinessCardA11y";
 import { buildBusinessCard, CARD_HEIGHT } from "./businessCardContent";
-import { CardHolder3D } from "./CardHolder3D";
+import { CardHolder3D, createCardMaterial, type CardPose } from "./CardHolder3D";
 
 const VIEWPORT_WIDTH_RATIO = 0.75;
 const VIEWPORT_HEIGHT_RATIO = 0.84;
@@ -16,15 +17,18 @@ const CARD_ASPECT = 16 / 9;
 const CAMERA_DISTANCE_RATIO = 0.5; // dialog distance, of camera distance to the desk
 const BACKDROP_GAP_RATIO = 0.01; // behind the card, of dialog distance
 const BACKDROP_OPACITY = 0.6;
-const LIFT_DURATION = 0.5;
+const BACKDROP_START = 0.45; // of flight progress
+const OPEN_DURATION = 1.1;
+const CLOSE_DURATION = 0.8;
+const MIN_CLOSE_FRACTION = 0.4; // of close duration, when interrupted early
+const SLIDE_END = 0.25; // of progress; before it the card only slides out of the holder
+const LIFT_HANDLE = 0.5; // of the slide, carried on into the flight
+const ARC_DRIFT = 0.8; // of the way to the dialog, for the upper handle
 const MAX_TEXTURE_HEIGHT = 2048;
 const RESOLUTION_TOLERANCE = 0.25;
-const DESK_CARD_LIFT_RATIO = 0.002; // of card length
 
 type State = "closed" | "opening" | "open" | "closing";
-type Pose = { position: THREE.Vector3; quaternion: THREE.Quaternion; width: number; height: number };
-
-const DESK_QUATERNION = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, -Math.PI / 2));
+type Pose = Omit<CardPose, "slide">;
 
 export class BusinessCard3D {
   private holder: CardHolder3D;
@@ -35,12 +39,13 @@ export class BusinessCard3D {
   private surface: Page | null = null;
   private surfaceHeight = 0;
   private disposers: (() => void)[] = [];
-  private from: Pose | null = null;
+  private from: CardPose | null = null;
   private to: Pose | null = null;
   private opening = false;
 
-  private cardMaterial = new THREE.MeshBasicMaterial({ toneMapped: false, side: THREE.DoubleSide });
-  private card = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.cardMaterial);
+  private cardMaterial = createCardMaterial();
+  private card = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.cardMaterial.material);
+  private path = new THREE.CubicBezierCurve3();
   private backdropMaterial = new THREE.MeshBasicMaterial({
     color: colors.black,
     transparent: true,
@@ -60,6 +65,8 @@ export class BusinessCard3D {
     this.a11y = new BusinessCardA11y(() => this.open());
 
     this.card.visible = this.backdrop.visible = false;
+    this.cardMaterial.material.transparent = true; // sorts above the backdrop while still behind it
+    this.card.castShadow = this.card.receiveShadow = true;
     this.card.renderOrder = 2;
     this.backdrop.renderOrder = 1;
     stage.scene.add(this.backdrop, this.card);
@@ -82,7 +89,7 @@ export class BusinessCard3D {
     this.state = "opening";
     this.a11y.setOpen(true);
     this.buildSurface();
-    this.from = this.deskPose();
+    this.from = this.holder.cardPose();
     this.to = this.dialogPose();
     this.holder.setCardHidden(true);
     this.card.visible = this.backdrop.visible = true;
@@ -95,7 +102,7 @@ export class BusinessCard3D {
 
     this.progress = 0;
     this.applyPose();
-    this.runLift(1, () => (this.state = "open"));
+    this.runLift(1, OPEN_DURATION, () => (this.state = "open"));
   }
 
   private close(): void {
@@ -104,10 +111,9 @@ export class BusinessCard3D {
     this.disposers.forEach((dispose) => dispose());
     this.disposers = [];
     this.surface?.setActive(false);
-    this.from = this.deskPose();
-    this.runLift(0, () => {
+    this.runLift(0, CLOSE_DURATION * Math.max(this.progress, MIN_CLOSE_FRACTION), () => {
       this.card.visible = this.backdrop.visible = false;
-      this.cardMaterial.map = null;
+      this.cardMaterial.material.map = null;
       this.surface?.dispose();
       this.surface = null;
       this.holder.setCardHidden(false);
@@ -116,11 +122,11 @@ export class BusinessCard3D {
     });
   }
 
-  private runLift(target: number, onComplete: () => void): void {
+  private runLift(target: number, duration: number, onComplete: () => void): void {
     this.cancelTween();
     const start = this.progress;
     this.cancelTween = this.animator.to({
-      duration: LIFT_DURATION,
+      duration,
       ease: ease.inOutCubic,
       instantIfReducedMotion: true,
       onUpdate: (t) => {
@@ -138,13 +144,6 @@ export class BusinessCard3D {
     else window.open(href, "_blank", "noopener,noreferrer");
   }
 
-  private deskPose(): Pose {
-    const { center, length, width } = this.holder.cardPose();
-    const position = center.clone();
-    position.y += length * DESK_CARD_LIFT_RATIO;
-    return { position, quaternion: DESK_QUATERNION, width: length, height: width };
-  }
-
   // fills min(75vw, 84dvh * 16/9) of the viewport, centered and flat to the screen
   private dialogPose(): Pose {
     const { camera } = this.stage;
@@ -158,12 +157,26 @@ export class BusinessCard3D {
   }
 
   private applyPose(): void {
-    const { from, to, progress } = this;
+    const { from, to, progress, path } = this;
     if (!from || !to) return;
-    this.card.position.lerpVectors(from.position, to.position, progress);
-    this.card.quaternion.slerpQuaternions(from.quaternion, to.quaternion, progress);
-    this.card.scale.set(THREE.MathUtils.lerp(from.width, to.width, progress), THREE.MathUtils.lerp(from.height, to.height, progress), 1);
-    this.backdropMaterial.opacity = BACKDROP_OPACITY * progress;
+
+    const flight = Math.max(0, (progress - SLIDE_END) / (1 - SLIDE_END));
+    if (progress < SLIDE_END) {
+      this.card.position.copy(from.position).addScaledVector(from.slide, progress / SLIDE_END);
+    } else {
+      // the lower handle continues the slide's direction, so there is no kink between them
+      path.v0.copy(from.position).add(from.slide);
+      path.v1.copy(path.v0).addScaledVector(from.slide, LIFT_HANDLE);
+      path.v2.lerpVectors(path.v0, to.position, ARC_DRIFT);
+      path.v3.copy(to.position);
+      path.getPoint(flight, this.card.position);
+    }
+
+    const turn = THREE.MathUtils.smoothstep(flight, 0, 1);
+    this.card.quaternion.slerpQuaternions(from.quaternion, to.quaternion, turn);
+    this.card.scale.set(THREE.MathUtils.lerp(from.width, to.width, turn), THREE.MathUtils.lerp(from.height, to.height, turn), 1);
+    this.cardMaterial.flat.value = turn;
+    this.backdropMaterial.opacity = BACKDROP_OPACITY * THREE.MathUtils.smoothstep(progress, BACKDROP_START, 1);
     this.placeBackdrop();
   }
 
@@ -190,14 +203,16 @@ export class BusinessCard3D {
   private buildSurface(): void {
     this.surface?.dispose();
     this.surfaceHeight = this.wantedPixelHeight();
-    this.surface = createSurface(buildBusinessCard(), CARD_HEIGHT, this.surfaceHeight);
+    const paper = box({ width: "100%", height: "100%", backgroundColor: colors.eggshell }, buildBusinessCard());
+    this.surface = createSurface(paper, CARD_HEIGHT, this.surfaceHeight);
     this.surface.setActive(this.state === "opening" || this.state === "open");
-    this.cardMaterial.map = this.surface.texture;
-    this.cardMaterial.needsUpdate = true;
+    this.cardMaterial.material.map = this.surface.texture;
+    this.cardMaterial.material.needsUpdate = true;
   }
 
   private relayout(): void {
     if (this.state === "closed") return;
+    this.from = this.holder.cardPose();
     this.to = this.dialogPose();
     this.applyPose();
     if (Math.abs(this.wantedPixelHeight() / this.surfaceHeight - 1) > RESOLUTION_TOLERANCE) this.buildSurface();

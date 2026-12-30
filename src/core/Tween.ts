@@ -24,6 +24,7 @@ export class Animator {
 
   constructor(private stage: Stage) {
     stage.onFrame((dt) => {
+      if (this.active.size) stage.invalidate();
       for (const step of [...this.active]) if (step(dt)) this.active.delete(step);
     });
   }
@@ -31,6 +32,7 @@ export class Animator {
   to({ duration, delay = 0, ease: easing = ease.linear, onUpdate, onComplete, instantIfReducedMotion }: TweenOptions): () => void {
     if (instantIfReducedMotion && this.stage.reducedMotion) {
       onUpdate(1);
+      this.stage.invalidate();
       onComplete?.();
       return () => {};
     }

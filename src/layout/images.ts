@@ -1,23 +1,30 @@
-type Entry = { image: HTMLImageElement; ready: boolean; listeners: Set<() => void> }
+export type SharedImage = { bitmap: ImageBitmap | null; ready: Promise<void> }
 
-const cache = new Map<string, Entry>()
+const cache = new Map<string, SharedImage & { refs: number }>()
 
-// Returns the image once decoded; otherwise null and `onReady` fires when it arrives.
-export function getImage(url: string, onReady?: () => void): HTMLImageElement | null {
-  let entry = cache.get(url)
-  if (!entry) {
-    const image = new Image()
-    const created: Entry = { image, ready: false, listeners: new Set() }
-    entry = created
-    cache.set(url, created)
-    image.onload = () => {
-      created.ready = true
-      created.listeners.forEach((listener) => listener())
-      created.listeners.clear()
-    }
-    image.src = url
+// decoded off the main thread and kept only while something retains it
+export function retainImage(url: string): SharedImage {
+  const cached = cache.get(url)
+  if (cached) {
+    cached.refs++
+    return cached
   }
-  if (entry.ready) return entry.image
-  if (onReady) entry.listeners.add(onReady)
-  return null
+  const entry = { bitmap: null as ImageBitmap | null, refs: 1, ready: Promise.resolve() }
+  entry.ready = fetch(url)
+    .then((response) => (response.ok ? response.blob() : Promise.reject(new Error(response.statusText))))
+    .then((blob) => createImageBitmap(blob))
+    .then((bitmap) => {
+      if (entry.refs > 0) entry.bitmap = bitmap
+      else bitmap.close()
+    })
+    .catch((error) => console.warn(`Could not load ${url}`, error))
+  cache.set(url, entry)
+  return entry
+}
+
+export function releaseImage(url: string): void {
+  const entry = cache.get(url)
+  if (!entry || --entry.refs > 0) return
+  cache.delete(url)
+  entry.bitmap?.close()
 }

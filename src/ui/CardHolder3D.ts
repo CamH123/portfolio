@@ -1,67 +1,104 @@
 import * as THREE from "three";
-import { Text } from "troika-three-text";
-import { FONTS, loadTexture } from "../core/assets";
+import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { loadWood } from "../core/assets";
 import type { Pointer } from "../core/Pointer";
 import type { Stage } from "../core/Stage";
 import { ease, type Animator } from "../core/Tween";
+import { loadFonts } from "../layout/fonts";
+import { box } from "../layout/nodes";
+import { createSurface } from "../magazine/PageRenderer";
 import type { CameraRig, DeskLayout } from "../scene/CameraRig";
 import { colors } from "../theme";
+import { buildBusinessCard, CARD_HEIGHT, CARD_WIDTH } from "./businessCardContent";
 
-const LEATHER_URL = "/desk/leather.jpg";
-const PAPER_URL = "/desk/paper(2).jpg";
+// wedge profile shared in look with the nameplate, as fractions of the header rect depth
+const CLEARANCE = 0.04;
+const BEVEL = 0.022;
+const CORNER = 0.05;
+const LEDGE_CORNER = 0.012;
+const GRAIN_TILE = 2.6;
+// as fractions of the sloped face's run
+const SLOPE = THREE.MathUtils.degToRad(40);
+const FRONT_LIP = 0.1;
+const TOP_FLAT = 0.1;
+const BACK_LEAN = 0.05;
 
-const HOLDER_WIDTH_RATIO = 0.05; // of viewport width
-const HOLDER_HEIGHT_RATIO = 0.3; // of viewport height
-const HOLDER_BOTTOM_RATIO = 0.13; // of viewport height
-const LEATHER_WIDTH_RATIO = 0.45; // of holder width
-const LEATHER_CORNER_RATIO = 0.17; // of holder width
-const LEATHER_THICKNESS_RATIO = 0.06; // of holder width
-const NOTCH_RADIUS_X_RATIO = 0.28; // of holder width
-const NOTCH_RADIUS_Y_RATIO = 0.4; // of holder width
-const CARD_WIDTH_RATIO = 0.9; // of holder width
-const CARD_INSET_RATIO = 0.11; // of holder depth, top and bottom
-const CARD_THICKNESS_RATIO = 0.02; // of holder width
-const LABEL_SIZE_RATIO = 0.18; // of holder width
-const LABEL_LINE_HEIGHT = 1.2;
-const LABEL_RIGHT_PADDING_RATIO = 0.12; // of card width
-const LABEL_LIFT_RATIO = 0.004; // of holder width
-const LAYER_GAP_RATIO = 0.002; // of holder width
-const HOVER_SLIDE_RATIO = 0.17; // of card width
-const SETTLE_KEYFRAMES = [
-  [0, 0],
-  [0.35, 0.06],
-  [0.7, -0.04],
-  [1, 0],
-] as const; // [progress, offset as a fraction of holder width]
-const ENTRANCE_DELAY = 0.1;
-const ENTRANCE_DURATION = 0.45;
-const ENTRANCE_START_SCALE = 0.995;
-const SETTLE_DELAY = 0.55;
-const SETTLE_DURATION = 0.85;
+const WALNUT_TINT = 0x7d6256;
+const CREASE_ANGLE = THREE.MathUtils.degToRad(40);
+
+const CARD_FACE_FILL = 0.91; // of the sloped face length
+const WOOD_REVEAL = 0.035; // of card width, each side
+const SCREEN_MARGIN = 0.015; // of the visible half width
+// all of card width
+const CARD_THICKNESS = 0.006;
+const CARD_GAP = 0.0012;
+const LEDGE_DEPTH = 1.1; // of card stack thickness
+// [x (of card width), raise (of card height), yaw in degrees], bottom card first
+const CARD_JITTER = [
+  [0.012, 0.045, 0.5],
+  [-0.016, 0.034, -0.9],
+  [0.018, 0.027, 0.8],
+  [-0.008, 0.019, -0.4],
+  [0.014, 0.012, 1.1],
+  [-0.012, 0.005, -0.7],
+  [0, 0, 0.35],
+];
+const HOVER_LIFT_RATIO = 0.07; // of card height
+// of card height; mostly forward, as the screen edge leaves little room above the holder
+const SLIDE_UP = 0.14;
+const SLIDE_OUT = 0.35;
+const TEXTURE_HEIGHT_RATIO = 0.4; // of canvas height
+
+const PAPER_ROUGHNESS = 0.9;
+const EDGE_GLOW = 0.22;
 const HOVER_DURATION = 0.2;
-const CURVE_SEGMENTS = 24;
 
-export type CardPose = { center: THREE.Vector3; length: number; width: number };
+export type CardPose = {
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+  width: number;
+  height: number;
+  slide: THREE.Vector3; // up the slope and out of the ledge
+};
+
+// lit like the rest of the desk at flat = 0, the untouched artwork at flat = 1
+export function createCardMaterial() {
+  const material = new THREE.MeshStandardMaterial({ roughness: PAPER_ROUGHNESS });
+  const flat = { value: 0 };
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uFlat = flat;
+    shader.fragmentShader =
+      "uniform float uFlat;\n" +
+      shader.fragmentShader.replace(
+        "#include <dithering_fragment>",
+        `#include <dithering_fragment>
+        #ifdef USE_MAP
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(texture2D(map, vMapUv)).rgb, uFlat);
+        #endif`,
+      );
+  };
+  return { material, flat };
+}
 
 export class CardHolder3D {
   private group = new THREE.Group();
-  private cardGroup = new THREE.Group();
-  private leatherMaterial = new THREE.MeshStandardMaterial({ roughness: 0.85 });
-  private paperMaterial = new THREE.MeshStandardMaterial({ roughness: 0.9 });
-  private label = new Text();
-  private leather: THREE.Mesh | null = null;
-  private card: THREE.Mesh | null = null;
-  private textures: { leather?: THREE.Texture; paper?: THREE.Texture } = {};
+  private face = new THREE.Group();
+  private woodMaterial = new THREE.MeshStandardMaterial({ color: colors.brown });
+  private wedge = new THREE.Mesh(new THREE.BufferGeometry(), this.woodMaterial);
+  private cards: THREE.Mesh[];
+  private faceMaterial = createCardMaterial().material;
+  // emissive keeps the edges facing away from the sun reading as paper rather than black lines
+  private edgeMaterial = new THREE.MeshStandardMaterial({
+    color: colors.tan,
+    emissive: colors.tan,
+    emissiveIntensity: EDGE_GLOW,
+    roughness: PAPER_ROUGHNESS,
+  });
   private layout: DeskLayout | null = null;
-  private holderWidth = 0;
   private cardWidth = 0;
-  private cardLength = 0;
-  private cardTop = 0;
-  private settleOffset = 0;
+  private restY = 0;
   private hover = 0;
   private cancelHover = () => {};
-  private interactive = false;
-  private shown = false;
   private cardHidden = false;
   private unregister: (() => void) | null = null;
 
@@ -72,107 +109,60 @@ export class CardHolder3D {
     private animator: Animator,
     private onOpen: () => void,
   ) {
-    this.group.add(this.cardGroup);
+    const edge = this.edgeMaterial;
+    this.cards = CARD_JITTER.map(() => new THREE.Mesh(new THREE.BufferGeometry(), [edge, edge, edge, edge, this.faceMaterial, edge]));
+    for (const mesh of [this.wedge, ...this.cards]) mesh.castShadow = mesh.receiveShadow = true;
+    this.face.add(...this.cards);
+    this.face.rotation.x = SLOPE - Math.PI / 2;
+    this.group.add(this.wedge, this.face);
     stage.scene.add(this.group);
-
-    this.label.text = "Business Card";
-    this.label.font = FONTS.serifBold;
-    this.label.color = colors.black;
-    this.label.anchorX = "center";
-    this.label.anchorY = "middle";
-    this.label.rotation.set(-Math.PI / 2, 0, -Math.PI / 2);
-    this.cardGroup.add(this.label);
-
-    for (const material of [this.leatherMaterial, this.paperMaterial]) material.transparent = true;
-    this.setOpacity(0);
-    this.group.scale.setScalar(ENTRANCE_START_SCALE);
+    this.faceMaterial.color.set(colors.eggshell);
 
     rig.onLayout((layout) => {
       this.layout = layout;
       this.rebuild();
     });
 
-    Promise.all([loadTexture(LEATHER_URL), loadTexture(PAPER_URL)]).then(([leather, paper]) => {
-      this.textures = { leather, paper };
-      this.leatherMaterial.map = leather;
-      this.paperMaterial.map = paper;
-      for (const material of [this.leatherMaterial, this.paperMaterial]) material.needsUpdate = true;
-      this.rebuild();
-      this.playEntrance();
+    loadWood("walnut").then((maps) => {
+      Object.assign(this.woodMaterial, maps);
+      this.woodMaterial.color.set(WALNUT_TINT);
+      this.woodMaterial.needsUpdate = true;
+      stage.invalidate();
     });
+
+    loadFonts().then(() => this.printCards());
   }
 
   cardPose(): CardPose {
-    const center = this.cardGroup.localToWorld(
-      new THREE.Vector3(this.cardCenterX(), this.cardTop, 0),
-    );
-    return { center, length: this.cardLength, width: this.cardWidth };
+    const card = this.cards[this.cards.length - 1];
+    card.updateWorldMatrix(true, false);
+    const { width, height, depth } = (card.geometry as THREE.BoxGeometry).parameters;
+    const quaternion = card.getWorldQuaternion(new THREE.Quaternion());
+    return {
+      position: card.localToWorld(new THREE.Vector3(0, 0, depth / 2)),
+      quaternion,
+      width,
+      height,
+      slide: new THREE.Vector3(0, SLIDE_UP, SLIDE_OUT).multiplyScalar(height).applyQuaternion(this.face.getWorldQuaternion(new THREE.Quaternion())),
+    };
   }
 
+  // the hover lift is held while hidden, so the returning card lands where it left and then settles
   setCardHidden(hidden: boolean): void {
     this.cardHidden = hidden;
-    this.cardGroup.visible = !hidden;
+    this.cards[this.cards.length - 1].visible = !hidden;
+    if (hidden) this.cancelHover();
     this.syncRegistration();
+    if (!hidden) this.setHovered(false);
+    this.stage.invalidate();
   }
 
-  private cardCenterX(): number {
-    return -this.holderWidth / 2 + this.cardWidth / 2;
-  }
-
-  private setOpacity(opacity: number): void {
-    this.leatherMaterial.opacity = this.paperMaterial.opacity = opacity;
-    (this.label as unknown as { fillOpacity: number }).fillOpacity = opacity;
-  }
-
-  private playEntrance(): void {
-    const { animator, stage } = this;
-    const finishEntrance = () => {
-      this.leatherMaterial.transparent = this.paperMaterial.transparent = false;
-      this.leatherMaterial.needsUpdate = this.paperMaterial.needsUpdate = true;
-      this.group.scale.setScalar(1);
-    };
-    const enableInteraction = () => {
-      this.interactive = true;
-      this.syncRegistration();
-    };
-
-    if (stage.reducedMotion) {
-      this.show();
-      this.setOpacity(1);
-      finishEntrance();
-      enableInteraction();
-      return;
-    }
-
-    animator.to({
-      delay: ENTRANCE_DELAY,
-      duration: ENTRANCE_DURATION,
-      ease: ease.outCubic,
-      onUpdate: (t) => {
-        this.show();
-        this.setOpacity(t);
-        this.group.scale.setScalar(THREE.MathUtils.lerp(ENTRANCE_START_SCALE, 1, t));
-      },
-      onComplete: finishEntrance,
-    });
-    animator.to({
-      delay: SETTLE_DELAY,
-      duration: SETTLE_DURATION,
-      onUpdate: (t) => {
-        this.settleOffset = settleAt(t) * this.holderWidth;
-        this.applyCardOffset();
-      },
-      onComplete: enableInteraction,
-    });
-  }
-
-  private show(): void {
-    this.shown = true;
-    this.group.visible = !this.layout?.isSinglePage;
-  }
-
-  private applyCardOffset(): void {
-    this.cardGroup.position.x = this.settleOffset + this.hover * HOVER_SLIDE_RATIO * this.cardWidth;
+  private printCards(): void {
+    const paper = box({ width: "100%", height: "100%", backgroundColor: colors.eggshell }, buildBusinessCard());
+    const pixelHeight = this.stage.renderer.domElement.height * TEXTURE_HEIGHT_RATIO;
+    this.faceMaterial.map = createSurface(paper, CARD_HEIGHT, pixelHeight).texture;
+    this.faceMaterial.color.set("white");
+    this.faceMaterial.needsUpdate = true;
   }
 
   private setHovered(hovered: boolean): void {
@@ -185,23 +175,22 @@ export class CardHolder3D {
       instantIfReducedMotion: true,
       onUpdate: (t) => {
         this.hover = THREE.MathUtils.lerp(from, to, t);
-        this.applyCardOffset();
+        this.placeTopCard();
       },
     });
   }
 
   private syncRegistration(): void {
-    const shouldRegister = this.interactive && !this.cardHidden && !this.layout?.isSinglePage;
+    const shouldRegister = !this.cardHidden && !this.layout?.isSinglePage;
     if (shouldRegister && !this.unregister) {
-      this.unregister = this.pointer.register(this.cardGroup, {
+      this.unregister = this.pointer.register(this.group, {
         cursor: "pointer",
-        onHoverChange: (hovered) => this.setHovered(hovered),
+        onHoverChange: (hovered) => !this.cardHidden && this.setHovered(hovered),
         onClick: () => this.onOpen(),
       });
     } else if (!shouldRegister && this.unregister) {
       this.unregister();
       this.unregister = null;
-      this.setHovered(false);
     }
   }
 
@@ -209,146 +198,136 @@ export class CardHolder3D {
     const layout = this.layout;
     if (!layout) return;
 
-    this.group.visible = this.shown && !layout.isSinglePage;
+    this.group.visible = !layout.isSinglePage;
     this.syncRegistration();
-
-    // the desk is tilted, so the viewport's left edge lies inside the frame rect; place by screen fractions instead
-    const bottomLeft = this.deskPoint(0, HOLDER_BOTTOM_RATIO);
-    const topLeft = this.deskPoint(0, HOLDER_BOTTOM_RATIO + HOLDER_HEIGHT_RATIO);
-    const bottomRight = this.deskPoint(HOLDER_WIDTH_RATIO, HOLDER_BOTTOM_RATIO);
-    const deskLeft = Math.max(bottomLeft.x, topLeft.x);
-    const width = (this.holderWidth = bottomRight.x - bottomLeft.x);
-    const depth = bottomLeft.z - topLeft.z;
-    this.group.position.set(deskLeft + width / 2, 0, (bottomLeft.z + topLeft.z) / 2);
-
-    const cardThickness = width * CARD_THICKNESS_RATIO;
-    const leatherThickness = width * LEATHER_THICKNESS_RATIO;
-    const left = -width / 2;
-
-    this.cardWidth = width * CARD_WIDTH_RATIO;
-    this.cardLength = depth * (1 - 2 * CARD_INSET_RATIO);
-    this.cardTop = cardThickness;
-    const cardShape = rectShape(left, -this.cardLength / 2, this.cardWidth, this.cardLength);
-    this.swap(
-      "card",
-      extrude(cardShape, cardThickness),
-      this.paperMaterial,
-      this.textures.paper,
-      { x: left, y: -this.cardLength / 2, width: this.cardWidth, height: this.cardLength },
-      this.cardGroup,
-    );
-
-    const leatherWidth = width * LEATHER_WIDTH_RATIO;
-    const leatherShape = pocketShape(
-      left,
-      depth,
-      leatherWidth,
-      width * LEATHER_CORNER_RATIO,
-      width * NOTCH_RADIUS_X_RATIO,
-      width * NOTCH_RADIUS_Y_RATIO,
-    );
-    this.swap(
-      "leather",
-      extrude(leatherShape, leatherThickness),
-      this.leatherMaterial,
-      this.textures.leather,
-      { x: left, y: -depth / 2, width: leatherWidth, height: depth },
-      this.group,
-    );
-    this.leather!.position.y = cardThickness + width * LAYER_GAP_RATIO;
-
-    const fontSize = width * LABEL_SIZE_RATIO;
-    this.label.fontSize = fontSize;
-    this.label.position.set(
-      left + this.cardWidth * (1 - LABEL_RIGHT_PADDING_RATIO) - (fontSize * LABEL_LINE_HEIGHT) / 2,
-      cardThickness + width * LABEL_LIFT_RATIO,
-      0,
-    );
-    this.label.sync();
-    this.applyCardOffset();
+    if (!layout.isSinglePage) this.build(layout);
+    this.stage.invalidate();
   }
 
-  // desk point under a screen position given as fractions from the left and bottom of the viewport
-  private deskPoint(fromLeft: number, fromBottom: number): THREE.Vector3 {
+  private build({ cardHolder }: DeskLayout): void {
     const { camera } = this.stage;
+    const unit = cardHolder.depth;
+    const frontZ = cardHolder.center.z + unit * (0.5 - CLEARANCE);
+
+    // same sizing as the nameplate, so the two share their height and front edge
+    const viewSlope = (camera.position.z - (cardHolder.center.z - unit / 2)) / camera.position.y;
+    const rise = FRONT_LIP + Math.tan(SLOPE);
+    const run = (unit * (1 - 2 * CLEARANCE)) / (1 + TOP_FLAT + BACK_LEAN + rise * viewSlope);
+    const lip = FRONT_LIP * run;
+    const top = rise * run;
+
+    const stackRatio = CARD_JITTER.length * (CARD_THICKNESS + CARD_GAP);
+    const aspect = CARD_WIDTH / CARD_HEIGHT;
+    const faceFor = (ledge: number) => run / Math.cos(SLOPE) + ledge / Math.tan(SLOPE);
+    const widthByHeight = faceFor(0) * CARD_FACE_FILL * aspect;
+
+    // the slot, trimmed to what the camera can see at the holder's nearest point
     camera.updateMatrixWorld();
-    const raycaster = new THREE.Raycaster();
-    raycaster.setFromCamera(new THREE.Vector2(fromLeft * 2 - 1, fromBottom * 2 - 1), camera);
-    return raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0)), new THREE.Vector3())!;
+    const forward = camera.getWorldDirection(new THREE.Vector3());
+    const viewDepth = (y: number, z: number) => new THREE.Vector3(0, y, z).sub(camera.position).dot(forward);
+    const nearest = Math.min(viewDepth(lip, frontZ), viewDepth(top, frontZ - run));
+    const visible = nearest * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * camera.aspect * (1 - SCREEN_MARGIN);
+    const left = cardHolder.center.x - cardHolder.width / 2;
+    const right = Math.min(cardHolder.center.x + cardHolder.width / 2, visible);
+
+    const width = Math.min((right - left) / (1 + 2 * WOOD_REVEAL), widthByHeight);
+    const ledge = LEDGE_DEPTH * stackRatio * width;
+    this.cardWidth = width;
+
+    this.wedge.geometry.dispose();
+    this.wedge.geometry = wedge(run, ledge, width * (1 + 2 * WOOD_REVEAL), unit);
+    this.group.position.set((left + right) / 2, 0, frontZ);
+    this.face.position.set(0, lip - ledge * Math.cos(SLOPE), -ledge * Math.sin(SLOPE));
+    this.buildCards(LEDGE_CORNER * unit);
   }
 
-  private swap(
-    key: "leather" | "card",
-    geometry: THREE.BufferGeometry,
-    material: THREE.Material,
-    texture: THREE.Texture | undefined,
-    bounds: Bounds,
-    parent: THREE.Object3D,
-  ): void {
-    const image = texture?.image as { width: number; height: number } | undefined;
-    if (image) coverUv(geometry, bounds, image.width / image.height);
+  private buildCards(seat: number): void {
+    const width = this.cardWidth;
+    const height = (width * CARD_HEIGHT) / CARD_WIDTH;
+    const thickness = CARD_THICKNESS * width;
+    this.cards[0].geometry.dispose();
+    const geometry = new THREE.BoxGeometry(width, height, thickness);
+    this.cards.forEach((card, i) => {
+      const [x, raise, yaw] = CARD_JITTER[i];
+      const angle = THREE.MathUtils.degToRad(yaw);
+      // a turned card rests on its lower corner
+      const dip = (width / 2) * Math.abs(Math.sin(angle));
+      card.geometry = geometry;
+      card.rotation.z = angle;
+      card.position.set(x * width, seat + height / 2 + dip + raise * height, thickness / 2 + i * (thickness + CARD_GAP * width));
+    });
+    this.restY = this.cards[this.cards.length - 1].position.y;
+    this.placeTopCard();
+  }
 
-    const current = this[key];
-    if (current) {
-      current.geometry.dispose();
-      current.geometry = geometry;
-      return;
-    }
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.castShadow = mesh.receiveShadow = true;
-    parent.add(mesh);
-    this[key] = mesh;
+  private placeTopCard(): void {
+    const height = (this.cardWidth * CARD_HEIGHT) / CARD_WIDTH;
+    this.cards[this.cards.length - 1].position.y = this.restY + this.hover * HOVER_LIFT_RATIO * height;
   }
 }
 
-type Bounds = { x: number; y: number; width: number; height: number };
+// a triangular block with a groove-like ledge along its front to seat the cards
+function wedge(run: number, ledge: number, width: number, unit: number): THREE.BufferGeometry {
+  const lip = FRONT_LIP * run;
+  const top = lip + run * Math.tan(SLOPE);
+  const faceEnd = run + ledge / Math.sin(SLOPE);
+  const topEnd = Math.max(run * (1 + TOP_FLAT), faceEnd + LEDGE_CORNER * unit);
+  // profile x runs from the front edge backwards
+  const profile: [number, number, number][] = [
+    [0, 0, CORNER],
+    [0, lip, LEDGE_CORNER],
+    [ledge * Math.sin(SLOPE), lip - ledge * Math.cos(SLOPE), LEDGE_CORNER],
+    [faceEnd, top, CORNER],
+    [topEnd, top, CORNER],
+    [topEnd + run * BACK_LEAN, 0, CORNER],
+  ];
+  const corners = profile.map(([x, y]) => new THREE.Vector2(x, y));
+  const shape = new THREE.Shape();
+  corners.forEach((corner, i) => {
+    const toward = (other: THREE.Vector2) => {
+      const reach = Math.min(profile[i][2] * unit, corner.distanceTo(other) / 2);
+      return corner.clone().add(other.clone().sub(corner).setLength(reach));
+    };
+    const from = toward(corners[(i + corners.length - 1) % corners.length]);
+    const to = toward(corners[(i + 1) % corners.length]);
+    if (i === 0) shape.moveTo(from.x, from.y);
+    else shape.lineTo(from.x, from.y);
+    shape.quadraticCurveTo(corner.x, corner.y, to.x, to.y);
+  });
+  shape.closePath();
 
-function settleAt(progress: number): number {
-  for (let i = 1; i < SETTLE_KEYFRAMES.length; i++) {
-    const [t0, v0] = SETTLE_KEYFRAMES[i - 1];
-    const [t1, v1] = SETTLE_KEYFRAMES[i];
-    if (progress <= t1) return THREE.MathUtils.lerp(v0, v1, ease.inOutCubic((progress - t0) / (t1 - t0)));
+  const bevel = BEVEL * unit;
+  const raw = new THREE.ExtrudeGeometry(shape, {
+    depth: width - 2 * bevel,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelOffset: -bevel,
+    bevelSegments: 4,
+    curveSegments: 8,
+  });
+  raw.translate(0, 0, bevel - width / 2);
+  const geometry = toCreasedNormals(raw, CREASE_ANGLE);
+  if (geometry !== raw) raw.dispose();
+  geometry.rotateY(Math.PI / 2);
+  mapGrain(geometry, GRAIN_TILE * unit);
+  return geometry;
+}
+
+// box-projects UVs per triangle so the grain runs along the block's width
+function mapGrain(geometry: THREE.BufferGeometry, tile: number): void {
+  const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+  const uv = new Float32Array(position.count * 2);
+  const triangle = new THREE.Triangle();
+  const normal = new THREE.Vector3();
+  for (let i = 0; i < position.count; i += 3) {
+    triangle.setFromAttributeAndIndices(position, i, i + 1, i + 2);
+    triangle.getNormal(normal);
+    const [ax, ay, az] = [Math.abs(normal.x), Math.abs(normal.y), Math.abs(normal.z)];
+    [triangle.a, triangle.b, triangle.c].forEach((p, k) => {
+      const u = ax > ay && ax > az ? p.z : p.x;
+      const v = ax > ay && ax > az ? p.y : ay > az ? p.z : p.y;
+      uv.set([u / tile, v / tile], (i + k) * 2);
+    });
   }
-  return 0;
-}
-
-function rectShape(x: number, y: number, width: number, height: number): THREE.Shape {
-  return new THREE.Shape().moveTo(x, y).lineTo(x + width, y).lineTo(x + width, y + height).lineTo(x, y + height).closePath();
-}
-
-// pocket with rounded right corners and an elliptical notch cut into the right edge at mid-height
-function pocketShape(left: number, depth: number, width: number, corner: number, notchX: number, notchY: number): THREE.Shape {
-  const right = left + width;
-  const top = depth / 2;
-  const bottom = -depth / 2;
-  return new THREE.Shape()
-    .moveTo(left, bottom)
-    .lineTo(right - corner, bottom)
-    .absarc(right - corner, bottom + corner, corner, -Math.PI / 2, 0, false)
-    .lineTo(right, -notchY)
-    .absellipse(right, 0, notchX, notchY, -Math.PI / 2, (-3 * Math.PI) / 2, true, 0)
-    .lineTo(right, top - corner)
-    .absarc(right - corner, top - corner, corner, 0, Math.PI / 2, false)
-    .lineTo(left, top)
-    .closePath();
-}
-
-function extrude(shape: THREE.Shape, depth: number): THREE.BufferGeometry {
-  return new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: CURVE_SEGMENTS });
-}
-
-// texture cover-fit over the shape's bounds
-function coverUv(geometry: THREE.BufferGeometry, bounds: Bounds, imageAspect: number): void {
-  const shapeAspect = bounds.width / bounds.height;
-  const scaleU = shapeAspect > imageAspect ? 1 : shapeAspect / imageAspect;
-  const scaleV = shapeAspect > imageAspect ? imageAspect / shapeAspect : 1;
-  const position = geometry.getAttribute("position");
-  const uv = geometry.getAttribute("uv");
-  for (let i = 0; i < position.count; i++) {
-    const u = (position.getX(i) - bounds.x) / bounds.width;
-    const v = (position.getY(i) - bounds.y) / bounds.height;
-    uv.setXY(i, 0.5 + (u - 0.5) * scaleU, 0.5 + (v - 0.5) * scaleV);
-  }
-  uv.needsUpdate = true;
+  geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
 }

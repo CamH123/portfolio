@@ -24,6 +24,8 @@ const GUTTER_CONVERGENCE = 0.05; // fraction of the resting stack height left at
 const DESK_CLEARANCE_RATIO = 0.01; // of block thickness; keeps the gutter floor above the desk
 const SPINE_OFFSET_RATIO = 1e-3; // of block thickness, keeps the spine wrap off the sheets' end faces
 const SIZE_EPSILON = 1e-4;
+const SLIDE_SETTLE_RATIO = 1e-4; // of page width
+const DRAG_SETTLE_PROGRESS = 1e-4;
 const FACE_FLIP_PROGRESS = 0.5; // past this the back face is the one seen from above
 
 type Drag = {
@@ -59,7 +61,6 @@ export class Book implements FlipDriver {
   private sheets: Sheet[] = [];
   private frontSpine = new THREE.Mesh();
   private backSpine = new THREE.Mesh();
-  private gutter = { floor: -1, open: -1 };
   private textures: (THREE.Texture | null)[];
   private linkResolver: ((page: number, uv: THREE.Vector2) => string | null) | null = null;
   private layout: DeskLayout | null = null;
@@ -71,6 +72,7 @@ export class Book implements FlipDriver {
   private single = magazine.state.isSinglePage;
   private offsetX = 0;
   private flipping = false;
+  private stale = true;
   private drag: Drag | null = null;
   private dragged = false;
   private dragCurrent = 0;
@@ -117,7 +119,7 @@ export class Book implements FlipDriver {
     }
     this.pageWidth = width;
     this.pageHeight = height;
-    this.updateGutter();
+    this.syncSheets();
 
     if (firstLayout) this.offsetX = this.targetOffset();
     this.placeGroup();
@@ -134,6 +136,7 @@ export class Book implements FlipDriver {
   setPageTexture(page: number, texture: THREE.Texture | null): void {
     this.textures[page] = texture;
     this.sheets[page >> 1]?.setFaceTexture(page % 2 === 0 ? "front" : "back", texture);
+    this.stage.invalidate();
   }
 
   flip(page: number): void {
@@ -206,7 +209,7 @@ export class Book implements FlipDriver {
         delay: i * stagger,
         ease: ease.inOutCubic,
         instantIfReducedMotion: true,
-        onUpdate: (t) => sheet.setProgress(forward ? t : 1 - t),
+        onUpdate: (t) => this.turnSheet(sheet, forward ? t : 1 - t),
         onComplete: () => --remaining === 0 && this.finish(targetTurned),
       });
     }
@@ -232,20 +235,47 @@ export class Book implements FlipDriver {
 
   private update(dt: number): void {
     if (!this.layout) return;
-    const target = this.targetOffset();
-    this.offsetX = this.stage.reducedMotion ? target : damp(this.offsetX, target, SLIDE_DAMPING, dt);
-    this.placeGroup();
-    this.updateGutter();
+    this.slide(dt);
+    this.followDrag(dt);
+    if (this.stale) this.syncSheets();
+  }
 
-    if (this.drag?.started) {
-      this.dragCurrent = damp(this.dragCurrent, this.dragTarget, DRAG_DAMPING, dt);
-      this.drag.sheet.setProgress(this.dragCurrent);
-    }
+  private slide(dt: number): void {
+    const target = this.targetOffset();
+    if (this.offsetX === target) return;
+    this.offsetX = this.stage.reducedMotion ? target : damp(this.offsetX, target, SLIDE_DAMPING, dt);
+    if (Math.abs(target - this.offsetX) < this.pageWidth * SLIDE_SETTLE_RATIO) this.offsetX = target;
+    this.placeGroup();
+    this.stage.invalidate();
+  }
+
+  private followDrag(dt: number): void {
+    if (!this.drag?.started || this.dragCurrent === this.dragTarget) return;
+    this.dragCurrent = damp(this.dragCurrent, this.dragTarget, DRAG_DAMPING, dt);
+    if (Math.abs(this.dragTarget - this.dragCurrent) < DRAG_SETTLE_PROGRESS) this.dragCurrent = this.dragTarget;
+    this.turnSheet(this.drag.sheet, this.dragCurrent);
+  }
+
+  private turnSheet(sheet: Sheet, progress: number): void {
+    sheet.setProgress(progress);
+    this.stale = true;
+  }
+
+  private syncSheets(): void {
+    if (!this.sheets.length) return;
+    this.stale = false;
+    this.updateGutter();
+    this.sheets.forEach((sheet, i) => {
+      sheet.commit();
+      // the next sheet up its stack: the previous one on the right, the following one on the left
+      const above = sheet.turn === 0 ? this.sheets[i - 1] : sheet.turn === 1 ? this.sheets[i + 1] : undefined;
+      sheet.setCovered(above?.turn === sheet.turn);
+    });
+    this.stage.invalidate();
   }
 
   // resting stacks converge on the shared hinge only while the book is open
   private updateGutter(): void {
-    if (!this.sheets.length) return;
     const thicknesses = sheetThicknesses(this.sheetCount, this.pageHeight);
     const block = thicknesses.reduce((a, b) => a + b, 0);
     const first = this.sheets[0].turn;
@@ -257,10 +287,7 @@ export class Book implements FlipDriver {
     const open = Math.min(first, 1 - last);
     const shorter = Math.min(heightRight, heightLeft);
     const floor = Math.min(Math.max(shorter * GUTTER_CONVERGENCE, block * DESK_CLEARANCE_RATIO), shorter);
-    if (floor !== this.gutter.floor || open !== this.gutter.open) {
-      this.gutter = { floor, open };
-      this.sheets.forEach((sheet) => sheet.setGutter(floor, open));
-    }
+    this.sheets.forEach((sheet) => sheet.setGutter(floor, open));
 
     // spine wraps shut only while closed, hugging the block's binding edge
     const offset = block * SPINE_OFFSET_RATIO;
@@ -360,7 +387,7 @@ export class Book implements FlipDriver {
       duration: Math.max(FLIP_DURATION * Math.abs(endProgress - from), MIN_SETTLE_DURATION),
       ease: ease.outCubic,
       instantIfReducedMotion: true,
-      onUpdate: (t) => drag.sheet.setProgress(THREE.MathUtils.lerp(from, endProgress, t)),
+      onUpdate: (t) => this.turnSheet(drag.sheet, THREE.MathUtils.lerp(from, endProgress, t)),
       onComplete: () => this.finish(turned),
     });
   }

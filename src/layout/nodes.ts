@@ -29,7 +29,6 @@ export type Node =
   | { kind: "box"; style: Style; children: Node[] }
   | { kind: "text"; spans: Span[]; textStyle: TextStyle; style: Style }
   | { kind: "image"; src: string; fit: "cover" | "contain"; style: Style }
-  | { kind: "video"; src: string; fit: "cover" | "contain"; style: Style }
 
 export function box(style: Style, ...children: Node[]): Node {
   return { kind: "box", style, children }
@@ -44,13 +43,7 @@ export function image(src: string, fit: "cover" | "contain", style: Style = {}):
   return { kind: "image", src, fit, style }
 }
 
-export function video(src: string, fit: "cover" | "contain", style: Style = {}): Node {
-  return { kind: "video", src, fit, style }
-}
-
 export function withAlpha(hex: string, alpha: number): string {
   const value = parseInt(hex.slice(1), 16)
   return `rgba(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255}, ${alpha})`
 }
-
-export const posterOf = (src: string): string => src.replace(/\.mp4$/, ".poster.jpg")

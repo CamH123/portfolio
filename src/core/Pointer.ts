@@ -24,6 +24,8 @@ export class Pointer {
   private hovered: Registrant | null = null;
   private pressed: Pressed | null = null;
   private ndc = new THREE.Vector2();
+  private hoverFrame = 0;
+  private hoverEvent: PointerEvent | null = null;
 
   constructor(stage: Stage) {
     this.canvas = stage.renderer.domElement;
@@ -81,7 +83,17 @@ export class Pointer {
     this.canvas.style.cursor = registrant?.handlers.cursor ?? "";
   }
 
+  // picking raycasts every registrant, so hover runs at most once per frame
+  private queueHover(e: PointerEvent): void {
+    this.hoverEvent = e;
+    this.hoverFrame ||= requestAnimationFrame(() => {
+      this.hoverFrame = 0;
+      if (this.hoverEvent && !this.pressed) this.setHovered(this.pick(this.hoverEvent)?.registrant ?? null);
+    });
+  }
+
   private handleDown = (e: PointerEvent): void => {
+    this.hoverEvent = null;
     const picked = this.pick(e);
     if (!picked) return;
     this.pressed = { ...picked, x: e.clientX, y: e.clientY };
@@ -94,7 +106,7 @@ export class Pointer {
       this.pressed.registrant.handlers.onPointerMove?.(e);
       return;
     }
-    this.setHovered(this.pick(e)?.registrant ?? null);
+    this.queueHover(e);
   };
 
   private handleUp = (e: PointerEvent): void => {
@@ -112,6 +124,7 @@ export class Pointer {
   };
 
   private handleLeave = (): void => {
+    this.hoverEvent = null;
     if (!this.pressed) this.setHovered(null);
   };
 }

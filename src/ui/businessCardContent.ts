@@ -1,11 +1,11 @@
-import { box, image, text, video, withAlpha } from "../layout/nodes"
+import { box, image, text, withAlpha } from "../layout/nodes"
 import type { Node, Span, TextStyle } from "../layout/nodes"
 import { colors } from "../theme"
 
 export const CARD_WIDTH = 100
 export const CARD_HEIGHT = (CARD_WIDTH * 9) / 16
 
-const PAPER_URL = "/desk/paper(2).jpg"
+const PAPER_URL = "/desk/paper(2).web.jpg"
 const DIVIDER = withAlpha(colors.black, 0.7)
 const DIVIDER_WIDTH = 0.1 // 1px at the opened card's size
 const BODY: TextStyle = { fontSize: 1.35, lineHeight: 1.15, color: colors.black }
@@ -47,26 +47,26 @@ export const EXPERIENCE: Experience[] = [
   },
 ]
 
-export type Project = { title: string; description: string; video?: string; image?: string }
+export type Project = { title: string; description: string; image: string }
 
 export const PROJECTS: Project[] = [
   {
     title: "Pressurized Rover Intelligence Platform",
     description:
       "Developed an autonomous navigation and mission-planning system for a lunar rover. I led the navigation team, bringing together computer vision, path planning, and real-time rover data.",
-    video: "/pages/projects/suits2026/auto_nav_demo.loop.mp4",
+    image: "/pages/projects/suits2026/auto_nav_demo.still.jpg",
   },
   {
     title: "AR Spacesuit Interface",
     description:
       "Led a team building an augmented-reality interface for astronauts during lunar EVAs. We explored how navigation, telemetry, and mission information could be surfaced without distracting astronauts from the task in front of them.",
-    video: "/pages/projects/suits2025/suits_2025_geo.mp4",
+    image: "/pages/projects/suits2025/suits_2025_geo.still.jpg",
   },
   {
     title: "RL Pong Agent",
     description:
       "Trained an AI agent to learn Pong from experience, then dug into how it learned to play. I compared the model’s visual attention with human players to see whether they focused on the same parts of the game.",
-    image: "/pages/projects/pong/saliency_grid.png",
+    image: "/pages/projects/pong/saliency_grid.web.jpg",
   },
 ]
 
@@ -105,7 +105,7 @@ const experience = (): Node =>
     ),
   )
 
-const preview = ({ title, description, video: videoSrc, image: imageSrc }: Project, isLast: boolean): Node =>
+const preview = ({ title, description, image: src }: Project, isLast: boolean): Node =>
   box(
     {
       flexDirection: "row",
@@ -120,9 +120,7 @@ const preview = ({ title, description, video: videoSrc, image: imageSrc }: Proje
     ),
     box(
       { width: "25%", aspectRatio: 16 / 9, flexShrink: 0, overflow: "hidden", backgroundColor: colors.black },
-      imageSrc
-        ? image(imageSrc, "cover", { width: "100%", height: "100%" })
-        : video(videoSrc!, "cover", { width: "100%", height: "100%" }),
+      image(src, "cover", { width: "100%", height: "100%" }),
     ),
   )
 

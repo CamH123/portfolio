@@ -7,9 +7,9 @@ import { Desk } from "./scene/Desk";
 import { Lights } from "./scene/Lights";
 import { Book } from "./magazine/Book";
 import { PageManager } from "./magazine/PageManager";
-import { Header3D } from "./ui/Header3D";
+import { Nameplate3D } from "./ui/Nameplate3D";
 import { A11yNav } from "./ui/A11yNav";
-import { StickyNote3D } from "./ui/StickyNote3D";
+import { Notebook3D } from "./ui/Notebook3D";
 import { BusinessCard3D } from "./ui/BusinessCard3D";
 
 const canvas = document.querySelector<HTMLCanvasElement>("canvas#scene");
@@ -25,14 +25,14 @@ new Lights(stage, rig);
 new A11yNav();
 
 const book = new Book(stage, pointer, animator);
-const header = new Header3D(stage, pointer);
+const nameplate = new Nameplate3D(stage, pointer);
 rig.onLayout((layout) => {
   book.applyLayout(layout);
-  header.applyLayout(layout);
+  nameplate.applyLayout(layout);
 });
 
 new PageManager(stage, book, rig);
-new StickyNote3D(stage, rig, animator);
+new Notebook3D(stage, rig, animator);
 new BusinessCard3D(stage, pointer, rig, animator);
 
 stage.start();

@@ -1,19 +1,24 @@
 import * as THREE from "three";
 import type { Stage } from "../core/Stage";
-import { loadTexture } from "../core/assets";
+import { loadWood, type WoodMaps } from "../core/assets";
 import type { CameraRig, DeskLayout } from "./CameraRig";
 
-const DESK_URL = "/desk/wood.jpg";
-const DESK_SCALE = 1.6;
-const DESK_ROUGHNESS = 0.9;
+const DESK_SCALE = 2.6;
+const TILE_PER_DEPTH = 0.6;
+const WALNUT_COLOR = 0x7d6248;
+const ENV_INTENSITY = 0.4;
 
 export class Desk {
   readonly mesh: THREE.Mesh;
-  private material = new THREE.MeshStandardMaterial({ roughness: DESK_ROUGHNESS });
-  private texture: THREE.Texture | null = null;
+  private material: THREE.MeshStandardMaterial;
   private layout: DeskLayout | null = null;
 
-  constructor(stage: Stage, rig: CameraRig) {
+  constructor(private stage: Stage, rig: CameraRig) {
+    this.material = new THREE.MeshStandardMaterial({
+      color: WALNUT_COLOR,
+      envMap: stage.environment,
+      envMapIntensity: ENV_INTENSITY,
+    });
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.material);
     this.mesh.rotation.x = -Math.PI / 2;
     this.mesh.receiveShadow = true;
@@ -24,13 +29,14 @@ export class Desk {
       this.fit();
     });
 
-    loadTexture(DESK_URL).then((texture) => {
-      this.texture = texture;
-      texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
-      this.material.map = texture;
-      this.material.needsUpdate = true;
-      this.fit();
-    });
+    loadWood("walnut").then((maps) => this.applyMaps(maps));
+  }
+
+  private applyMaps({ map, normalMap, roughnessMap }: WoodMaps): void {
+    Object.assign(this.material, { map, normalMap, roughnessMap });
+    this.material.needsUpdate = true;
+    this.fit();
+    this.stage.invalidate();
   }
 
   private fit(): void {
@@ -38,15 +44,12 @@ export class Desk {
     const { frame } = this.layout;
     const width = frame.width * DESK_SCALE;
     const depth = frame.depth * DESK_SCALE;
-    this.mesh.scale.set(width, depth, 1);
+    this.mesh.geometry.dispose();
+    const geometry = new THREE.PlaneGeometry(width, depth);
+    const uv = geometry.attributes.uv;
+    const tile = frame.depth * TILE_PER_DEPTH;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * width / tile, uv.getY(i) * depth / tile);
+    this.mesh.geometry = geometry;
     this.mesh.position.set(frame.center.x, 0, frame.center.z);
-
-    const image = this.texture?.image as { width: number; height: number } | undefined;
-    if (!this.texture || !image) return;
-    const relativeAspect = width / depth / (image.width / image.height);
-    const repeatX = Math.min(1, 1 / relativeAspect);
-    const repeatY = Math.min(1, relativeAspect);
-    this.texture.repeat.set(repeatX, repeatY);
-    this.texture.offset.set((1 - repeatX) / 2, (1 - repeatY) / 2);
   }
 }

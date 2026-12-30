@@ -1,11 +1,10 @@
-import { box, image, text, video } from "../../layout/nodes"
+import { box, image, text } from "../../layout/nodes"
 import type { Node, Span, TextStyle } from "../../layout/nodes"
 import { colors } from "../../theme"
 import type { MediaItem, PageDef } from "../types"
 
 const PAGE_PADDING = 5.4
 const ROW_COUNT = 3
-const VIDEO_EXTENSIONS = [".mp4", ".webm", ".mov"]
 
 const ink = (fontSize: number, extra: Partial<TextStyle> = {}): TextStyle => ({
   fontSize, lineHeight: 1, color: colors.black, ...extra,
@@ -15,9 +14,7 @@ const LINKS = ink(2.2, { textAlign: "center" })
 const PAGE_NUMBER = ink(2.5)
 
 function thumbnail(src: string): Node {
-  const style = { width: "50%", aspectRatio: 1.5 } as const
-  const isVideo = VIDEO_EXTENSIONS.some((ext) => src.toLowerCase().endsWith(ext))
-  return isVideo ? video(src, "contain", style) : image(src, "contain", style)
+  return image(src, "contain", { width: "50%", aspectRatio: 1.5 })
 }
 
 function row(item: MediaItem | undefined, mirrored: boolean): Node {

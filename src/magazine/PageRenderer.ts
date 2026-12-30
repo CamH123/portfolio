@@ -1,7 +1,7 @@
 import * as THREE from "three"
 import { collectLinks, drawPage, type DrawEnv } from "../layout/draw"
-import { getImage } from "../layout/images"
-import { posterOf, type Node } from "../layout/nodes"
+import { releaseImage, retainImage, type SharedImage } from "../layout/images"
+import type { Node } from "../layout/nodes"
 import { PAGE_HEIGHT, PAGE_WIDTH, computeLayout, type LayoutBox } from "../layout/yoga"
 import { buildPage } from "./pages"
 import type { PageDef } from "./types"
@@ -19,18 +19,24 @@ export function setPageAnisotropy(value: number): void {
   anisotropy = value
 }
 
-function collectVideos(box: LayoutBox, sources = new Set<string>()): Set<string> {
-  if (box.node.kind === "video") sources.add(box.node.src)
-  box.children.forEach((child) => collectVideos(child, sources))
+let requestFrame = () => {}
+export function setFrameRequester(request: () => void): void {
+  requestFrame = request
+}
+
+function collectImages(box: LayoutBox, sources = new Set<string>()): Set<string> {
+  if (box.node.kind === "image") sources.add(box.node.src)
+  box.children.forEach((child) => collectImages(child, sources))
   return sources
 }
 
 export function createPage(def: PageDef, pixelHeight: number): Page {
-  return createSurface(buildPage(def), PAGE_HEIGHT, pixelHeight)
+  return createSurface(buildPage(def), PAGE_HEIGHT, pixelHeight, false)
 }
 
 // any node tree drawn to a texture; width is always PAGE_WIDTH units (1 unit = 1cqw), height is in the same units
-export function createSurface(root: Node, height: number, pixelHeight: number): Page {
+// `announce` asks for a frame on the first draw too; late image arrivals always do
+export function createSurface(root: Node, height: number, pixelHeight: number, announce = true): Page {
   const layout = computeLayout(root, PAGE_WIDTH, height)
   const links = collectLinks(layout)
 
@@ -38,43 +44,32 @@ export function createSurface(root: Node, height: number, pixelHeight: number): 
   canvas.height = Math.round(pixelHeight)
   canvas.width = Math.round((pixelHeight * PAGE_WIDTH) / height)
   const ctx = canvas.getContext("2d")!
-  const scale = canvas.height / height
 
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
   texture.anisotropy = anisotropy
 
-  const videos = new Map<string, HTMLVideoElement>()
-  collectVideos(layout).forEach((src) => {
-    const element = document.createElement("video")
-    element.src = src
-    element.muted = true
-    element.loop = true
-    element.playsInline = true
-    element.crossOrigin = "anonymous"
-    element.preload = "metadata"
-    videos.set(src, element)
-  })
-
-  let active = false
+  const images = new Map<string, SharedImage>()
+  collectImages(layout).forEach((url) => images.set(url, retainImage(url)))
   let disposed = false
-  let lastFrameTime = -1
 
-  const redraw = () => {
-    if (disposed) return
+  const env: DrawEnv = { scale: canvas.height / height, image: (url) => images.get(url)?.bitmap ?? null }
+  const draw = () => {
     drawPage(ctx, layout, env)
     texture.needsUpdate = true
   }
-  const env: DrawEnv = {
-    scale,
-    image: (url) => getImage(url, redraw),
-    video: (src) => {
-      const element = videos.get(src)
-      if (active && element && element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) return element
-      return getImage(posterOf(src), redraw)
-    },
+  draw()
+  if (announce) requestFrame()
+
+  // one redraw once everything has arrived, however many images there are
+  const pending = [...images.values()].filter((image) => !image.bitmap)
+  if (pending.length) {
+    Promise.all(pending.map((image) => image.ready)).then(() => {
+      if (disposed) return
+      draw()
+      requestFrame()
+    })
   }
-  redraw()
 
   return {
     texture,
@@ -84,27 +79,12 @@ export function createSurface(root: Node, height: number, pixelHeight: number): 
       const hit = links.filter((r) => x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height).pop()
       return hit?.href ?? null
     },
-    setActive(next) {
-      if (next === active) return
-      active = next
-      videos.forEach((element) => (active ? element.play().catch(() => {}) : element.pause()))
-      lastFrameTime = -1
-      redraw()
-    },
-    update() {
-      if (!active || !videos.size) return
-      const time = [...videos.values()].reduce((sum, element) => sum + element.currentTime, 0)
-      if (time === lastFrameTime) return
-      lastFrameTime = time
-      redraw()
-    },
+    // pages are static; kept for callers of the Page type
+    setActive() {},
+    update() {},
     dispose() {
       disposed = true
-      videos.forEach((element) => {
-        element.pause()
-        element.removeAttribute("src")
-        element.load()
-      })
+      images.forEach((_, url) => releaseImage(url))
       texture.dispose()
     },
   }

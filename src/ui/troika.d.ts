@@ -13,6 +13,7 @@ declare module "troika-three-text" {
     outlineColor: THREE.ColorRepresentation;
     outlineBlur: number;
     outlineOpacity: number;
+    outlineOffsetY: number | string;
     styleRanges: Record<number, { color?: THREE.ColorRepresentation | null } | null> | null;
     readonly textRenderInfo: { blockBounds: TextBounds } | null;
     sync(callback?: () => void): void;

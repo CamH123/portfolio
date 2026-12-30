@@ -2,12 +2,9 @@ import { cssFont } from "./fonts"
 import type { LayoutBox } from "./yoga"
 import type { Node } from "./nodes"
 
-type Media = HTMLImageElement | HTMLVideoElement
-
 export type DrawEnv = {
   scale: number
-  image(url: string): Media | null
-  video(src: string): Media | null
+  image(url: string): ImageBitmap | null
 }
 
 export type LinkRegion = { x: number; y: number; width: number; height: number; href: string }
@@ -15,13 +12,8 @@ export type LinkRegion = { x: number; y: number; width: number; height: number; 
 const UNDERLINE_OFFSET = 0.1 // of font size, below the baseline
 const UNDERLINE_THICKNESS = 0.06 // of font size
 
-function sourceSize(source: Media): { width: number; height: number } {
-  if (source instanceof HTMLVideoElement) return { width: source.videoWidth, height: source.videoHeight }
-  return { width: source.naturalWidth, height: source.naturalHeight }
-}
-
-function drawMedia(ctx: CanvasRenderingContext2D, source: Media, fit: "cover" | "contain", box: LayoutBox): void {
-  const { width: sw, height: sh } = sourceSize(source)
+function drawMedia(ctx: CanvasRenderingContext2D, source: ImageBitmap, fit: "cover" | "contain", box: LayoutBox): void {
+  const { width: sw, height: sh } = source
   if (!sw || !sh) return
   const pick = fit === "cover" ? Math.max : Math.min
   const ratio = pick(box.width / sw, box.height / sh)
@@ -94,8 +86,8 @@ function drawBox(ctx: CanvasRenderingContext2D, box: LayoutBox, env: DrawEnv): v
     ctx.clip()
   }
 
-  if (node.kind === "image" || node.kind === "video") {
-    const source = node.kind === "image" ? env.image(node.src) : env.video(node.src)
+  if (node.kind === "image") {
+    const source = env.image(node.src)
     if (source) drawMedia(ctx, source, node.fit, box)
   } else if (node.kind === "text") {
     drawText(ctx, box, env.scale)

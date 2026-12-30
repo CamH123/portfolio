@@ -7,7 +7,7 @@ import { aboutPageNumber } from "./AboutPageNumber"
 const BIO = `Hello! My name is Cameron, and I'm a student at Rice University studying computer science with a minor in data science. Over the past few years, I’ve found myself drawn to building scalable systems that use AI and real-world data to solve meaningful problems. That interest has taken me across a pretty wide range of work, from large-scale logistics platforms at AT&T to AI automation tools and database systems for medical devices at AbbVie. What I enjoy the most about software development is the process behind it: talking to people, understanding their pain points, and learning whatever new technologies I need to turn those problems into something useful. It works out well since I'm always looking for an excuse to learn something new, whether that's a new coding framework or how to cook a beef wellington without setting off the smoke alarm (sorry Gordon Ramsay). Outside of coding, I'm usually making matcha, hunting for a new coffee shop, or planning a camping trip with friends.`
 
 const BODY: TextStyle = { fontSize: 2.6, lineHeight: 1.375, color: colors.black }
-const GROUP_PHOTO = { src: "/pages/about/group.jpg", aspectRatio: 4032 / 3024 }
+const GROUP_PHOTO = { src: "/pages/about/group.web.jpg", aspectRatio: 4032 / 3024 }
 
 export function about(def: Extract<PageDef, { type: "about" }>): Node {
   return box(

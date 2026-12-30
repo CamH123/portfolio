@@ -11,27 +11,27 @@ const columns: { grow: number; photos: Node[] }[] = [
   {
     grow: 145,
     photos: [
-      photo("1_1.JPG", 1536, 2048),
-      photo("1_2.JPG", 2048, 1536),
+      photo("1_1.web.jpg", 1536, 2048),
+      photo("1_2.web.jpg", 2048, 1536),
       photo("1_3.jpg", 1332, 996),
-      photo("1_4.jpg", 4284, 5712),
+      photo("1_4.web.jpg", 4284, 5712),
     ],
   },
   {
     grow: 225,
     photos: [
-      photo("2_1.JPG", 2048, 1536),
-      photo("2_2.JPG", 1536, 2048),
-      photo("2_3.jpg", 4032, 3024),
+      photo("2_1.web.jpg", 2048, 1536),
+      photo("2_2.web.jpg", 1536, 2048),
+      photo("2_3.web.jpg", 4032, 3024),
     ],
   },
   {
     grow: 169,
     photos: [
-      photo("3_1.jpg", 4032, 3024),
-      photo("3_2.JPG", 2048, 1536),
-      photo("3_3.jpg", 3024, 4032),
-      photo("3_4.jpg", 4032, 3024),
+      photo("3_1.web.jpg", 4032, 3024),
+      photo("3_2.web.jpg", 2048, 1536),
+      photo("3_3.web.jpg", 3024, 4032),
+      photo("3_4.web.jpg", 4032, 3024),
     ],
   },
 ]
